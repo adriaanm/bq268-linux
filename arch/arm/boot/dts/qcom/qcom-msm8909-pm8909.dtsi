@@ -17,6 +17,12 @@
 	vqmmc-supply = <&pm8909_l12>;
 };
 
+&pm8909_codec {
+	vdd-cdc-io-supply = <&pm8909_l5>;
+	vdd-cdc-tx-rx-cx-supply = <&pm8909_l5>;
+	vdd-micbias-supply = <&pm8909_l13>;
+};
+
 &usb_hs_phy {
 	v1p8-supply = <&pm8909_l7>;
 	v3p3-supply = <&pm8909_l13>;
