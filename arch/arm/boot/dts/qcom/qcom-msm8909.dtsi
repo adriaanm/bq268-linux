@@ -50,8 +50,9 @@
 			enable-method = "qcom,msm8909-smp";
 			clocks = <&apcs>;
 			#cooling-cells = <2>;
-			power-domains = <&rpmpd MSM8909_VDDCX_AO>;
-			power-domain-names = "perf";
+			power-domains = <&rpmpd MSM8909_VDDCX_AO>,
+					<&rpmpd MSM8909_VDDMX_AO>;
+			power-domain-names = "perf", "mx";
 			operating-points-v2 = <&cpu_opp_table>;
 			cpu-idle-states = <&CPU_SLEEP_0>;
 			qcom,acc = <&cpu0_acc>;
@@ -66,8 +67,9 @@
 			enable-method = "qcom,msm8909-smp";
 			clocks = <&apcs>;
 			#cooling-cells = <2>;
-			power-domains = <&rpmpd MSM8909_VDDCX_AO>;
-			power-domain-names = "perf";
+			power-domains = <&rpmpd MSM8909_VDDCX_AO>,
+					<&rpmpd MSM8909_VDDMX_AO>;
+			power-domain-names = "perf", "mx";
 			operating-points-v2 = <&cpu_opp_table>;
 			cpu-idle-states = <&CPU_SLEEP_0>;
 			qcom,acc = <&cpu1_acc>;
@@ -82,8 +84,9 @@
 			enable-method = "qcom,msm8909-smp";
 			clocks = <&apcs>;
 			#cooling-cells = <2>;
-			power-domains = <&rpmpd MSM8909_VDDCX_AO>;
-			power-domain-names = "perf";
+			power-domains = <&rpmpd MSM8909_VDDCX_AO>,
+					<&rpmpd MSM8909_VDDMX_AO>;
+			power-domain-names = "perf", "mx";
 			operating-points-v2 = <&cpu_opp_table>;
 			cpu-idle-states = <&CPU_SLEEP_0>;
 			qcom,acc = <&cpu2_acc>;
@@ -98,8 +101,9 @@
 			enable-method = "qcom,msm8909-smp";
 			clocks = <&apcs>;
 			#cooling-cells = <2>;
-			power-domains = <&rpmpd MSM8909_VDDCX_AO>;
-			power-domain-names = "perf";
+			power-domains = <&rpmpd MSM8909_VDDCX_AO>,
+					<&rpmpd MSM8909_VDDMX_AO>;
+			power-domain-names = "perf", "mx";
 			operating-points-v2 = <&cpu_opp_table>;
 			cpu-idle-states = <&CPU_SLEEP_0>;
 			qcom,acc = <&cpu3_acc>;

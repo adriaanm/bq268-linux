@@ -224,11 +224,15 @@ All tests use memtest-user unless noted. "crash" = hard PMIC reset.
 ## Committed Changes
 
 - `drivers/interconnect/qcom/msm8909.c`:
-  - Custom msm8909_noc_probe() with static BIMC 400 MHz RPM vote
   - All BIMC ap_owned masters set to NOC_QOS_MODE_BYPASS (preserves
     bootloader QoS config — confirmed correct via register dump)
-- `arch/arm/boot/dts/qcom/qcom-msm8909.dtsi` — VDDMX_AO power-domain
-  on BIMC node
+  - Static BIMC 400 MHz RPM vote REMOVED (was making things worse —
+    RPM retunes DDR PLL on any bus rate vote, see E22)
+- `arch/arm/boot/dts/qcom/qcom-msm8909.dtsi`:
+  - VDDMX_AO power-domain on BIMC node (DDR voltage rail voter)
+  - VDDMX_AO power-domain on all 4 CPU nodes (ported from
+    msm8916-mainline CPR branch pattern — ensures DDR voltage scales
+    with CPU power state transitions)
 - `drivers/pmdomain/qcom/rpmpd.c` — Added mx_l3a_vfc (VDDMX floor
   corner) to msm8916 rpmpd descriptor
 - `drivers/interconnect/qcom/smd-rpm.c` + `icc-rpm.h` — Added
@@ -265,57 +269,52 @@ All tests use memtest-user unless noted. "crash" = hard PMIC reset.
 
 ## Next Steps (Priority Order)
 
-### 1. Enable BIMC DDR clock properly (HIGH — top lead)
-`bimc_ddr_clk_src` has enable_count=0 on mainline vs 2 on CAF. The
-clock is registered in gcc-msm8909.c but NOT in the `gcc_msm8909_clocks`
-array, so it has no dt-binding ID and no driver can reference it.
+### 1. Read BIMC registers from kernel space (HIGH)
+`/dev/mem` can't access BIMC MMIO. Use the regmap that `qnoc_probe`
+already creates for BIMC — add regmap reads and print during probe.
+Compare with the aboot dump to verify bootloader state is preserved
+after kernel boot. This confirms our BKE bypass change works and
+reveals if anything else is being modified.
 
-**Approach:** Add `bimc_ddr_clk_src` to the GCC clock array with a
-proper ID, then reference it from the BIMC DTS node via `clocks`
-property. The ICC driver's `qnoc_probe` already calls
-`clk_prepare_enable(qp->bus_clk)` for non-RPM bus clocks — wire this
-up for BIMC.
-
-**Why this matters:** With enable_count=0, the clock framework's
-"disable unused clocks" pass may affect RPM's view of the clock. Even
-though `clk_ignore_unused` didn't help (E05), that only prevents the
-kernel from disabling — it doesn't send an RPM enable vote. A proper
-`clk_prepare_enable` would tell RPM that someone needs this clock.
-
-### 2. Read BIMC registers from kernel space (HIGH)
-`/dev/mem` can't access BIMC MMIO. Add a debugfs node or printk in
-the ICC driver to dump BKE, health, and DDR PHY registers during
-probe. Compare with the aboot dump to verify bootloader state is
-preserved.
-
-Alternatively, use the regmap that `qnoc_probe` already creates for
-the BIMC — add regmap reads in msm8909_noc_probe and print them.
-
-### 3. Compare CAF vs mainline clock enable counts (HIGH)
-The CAF kernel dump showed bimc_a_clk with enable_count=2. Identify
-which CAF drivers enable this clock. The msm_bus driver's
-`msm_bus_bimc.c` likely calls clk_prepare_enable on the BIMC bus clock
-during fabric init. This is the equivalent of what mainline needs.
-
-### 4. Test with BIMC clock as non-RPM bus_clk (MEDIUM)
-The ICC driver supports `bus_clk` (non-RPM, kernel-managed) as an
-alternative to `bus_clk_desc` (RPM-managed). If we can switch BIMC
-to use `bus_clk`, the driver will call clk_prepare_enable automatically.
-This requires adding a `clocks` property to the BIMC DTS node.
-
-### 5. Investigate RPM DDR power states (MEDIUM)
+### 2. Investigate RPM DDR power states (HIGH)
 The DDR uses a dedicated RPM-managed PLL (BIMC cfg SRC_SEL=2). RPM
 may be putting DDR into self-refresh or power-down modes between
 accesses. On CAF, the active bus bandwidth voters prevent this. On
 mainline, no voters → RPM is free to power-manage DDR aggressively.
 
-### 6. bwmon hardware compatibility check (LOW)
+Note: we cannot send bus rate/bandwidth RPM votes (E22/E30 showed
+this destabilizes DDR). Need an alternative way to prevent aggressive
+DDR power management — possibly via RPM sleep set votes or by keeping
+a consumer active on the BIMC interconnect path.
+
+### 3. BIMC DDR clock enable_count (HIGH — needs careful approach)
+`bimc_ddr_clk_src` has enable_count=0 on mainline vs 2 on CAF. The
+clock IS in the GCC array (ID 9, BIMC_DDR_CLK_SRC) but no driver
+claims it. Previous attempts to enable it crashed (E31 — wrong API,
+CLK_IS_CRITICAL crashed too). The clock framework's enable triggers
+the RCG to reconfigure, which touches RPM-managed DDR.
+
+**Caution:** Any clk_prepare_enable on this clock causes RPM to
+reconfigure DDR. May need a read-only clock wrapper that reports
+the rate without enabling/disabling, just to prevent the "unused
+clock" pass from affecting it.
+
+### 4. bwmon hardware compatibility check (MEDIUM)
 CAF uses bimc-bwmon2 at 0x408000. Mainline's icc-bwmon.c supports
 sdm845-bwmon (v4). Check register compatibility by reading bwmon
 registers from aboot (0x408200-0x4082FF). If compatible, adding a
-DTS bwmon node gives hardware-driven bandwidth voting.
+DTS bwmon node gives hardware-driven bandwidth voting that naturally
+prevents RPM from power-managing DDR aggressively.
 
-### 7. Fix OPP→ICC integration (LOW — deferred)
+### 5. Fix OPP→ICC integration (MEDIUM)
 All ICC consumers show 0/0 bandwidth. `of_icc_get_by_index()` fails
-silently during OPP table init. Not the root cause but needed for
-proper dynamic bandwidth scaling long-term.
+silently during OPP table init. Not the sole root cause but needed
+for proper dynamic bandwidth scaling. Would allow cpufreq and
+sdhci-msm to vote for DDR bandwidth through the ICC framework.
+
+### 6. Profile rootfs load impact (LOW)
+The crash threshold differs between initramfs (~1888 pages) and
+rootfs (~480 pages). Identify which kernel subsystems (jbd2, SDHCI
+DMA, USB gadget) create enough background DDR traffic to lower the
+threshold. May inform which ICC consumers are most important to wire
+up first.
