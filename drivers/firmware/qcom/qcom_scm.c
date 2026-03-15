@@ -30,6 +30,8 @@
 #include <linux/sizes.h>
 #include <linux/types.h>
 
+#include <asm/cacheflush.h>
+
 #include "qcom_scm.h"
 #include "qcom_tzmem.h"
 
@@ -409,11 +411,47 @@ static int qcom_scm_set_boot_addr_mc(void *entry, unsigned int flags)
 		},
 	};
 
-	/* Need a device for DMA of the additional arguments */
-	if (!__scm || __get_convention() == SMC_CONVENTION_LEGACY)
-		return -EOPNOTSUPP;
+	if (__scm && __get_convention() != SMC_CONVENTION_LEGACY)
+		return qcom_scm_call(__scm->dev, &desc, NULL);
 
-	return qcom_scm_call(__scm->dev, &desc, NULL);
+	/*
+	 * When called before the SCM device is probed (e.g. during SMP
+	 * prepare), __scm is NULL and tzmem is unavailable. Make a raw
+	 * SMCCC call with a manually allocated extra-args buffer.
+	 * This is required on MSM8909 where TZ only supports the MC
+	 * variant (cmd 0x11) via SMCCC and the SCM hasn't probed yet.
+	 */
+	{
+		u32 fn_id = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL,
+						ARM_SMCCC_SMC_32,
+						ARM_SMCCC_OWNER_SIP,
+						SCM_SMC_FNID(QCOM_SCM_SVC_BOOT,
+							     QCOM_SCM_BOOT_SET_ADDR_MC));
+		/* Extra args: args[3..5] that don't fit in r2-r5 */
+		__le32 *extra;
+		struct arm_smccc_res smc_res;
+
+		extra = kzalloc(PAGE_ALIGN(sizeof(__le32) * 7), GFP_KERNEL);
+		if (!extra)
+			return -ENOMEM;
+
+		extra[0] = cpu_to_le32(~0U);	/* aff2 */
+		extra[1] = cpu_to_le32(~0U);	/* reserved */
+		extra[2] = cpu_to_le32(flags);	/* flags */
+
+		flush_cache_all();
+
+		arm_smccc_smc(fn_id,
+			      desc.arginfo,		/* r1 = arginfo */
+			      desc.args[0],		/* r2 = addr */
+			      desc.args[1],		/* r3 = aff0 */
+			      desc.args[2],		/* r4 = aff1 */
+			      virt_to_phys(extra),	/* r5 = extra args */
+			      0, 0, &smc_res);
+
+		kfree(extra);
+		return smc_res.a0 ? -EIO : 0;
+	}
 }
 
 /**

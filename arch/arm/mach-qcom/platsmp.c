@@ -358,12 +358,12 @@ static void __init qcom_smp_prepare_cpus(unsigned int max_cpus)
 	int cpu;
 
 	if (qcom_scm_set_cold_boot_addr(secondary_startup_arm)) {
+		pr_warn("Failed to set CPU boot address, disabling SMP\n");
 		for_each_present_cpu(cpu) {
 			if (cpu == smp_processor_id())
 				continue;
 			set_cpu_present(cpu, false);
 		}
-		pr_warn("Failed to set CPU boot address, disabling SMP\n");
 	}
 }
 
