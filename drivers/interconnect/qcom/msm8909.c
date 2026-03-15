@@ -8,12 +8,18 @@
 #include <linux/interconnect-provider.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_opp.h>
 #include <linux/regmap.h>
+#include <linux/soc/qcom/smd-rpm.h>
 
 #include <dt-bindings/interconnect/qcom,msm8909.h>
 
 #include "icc-rpm.h"
+
+#include <linux/limits.h>
 
 enum {
 	QNOC_MASTER_AMPSS_M0 = 1,
@@ -108,7 +114,7 @@ static struct qcom_icc_node mas_apps_proc = {
 	.mas_rpm_id = 0,
 	.slv_rpm_id = -1,
 	.qos.ap_owned = true,
-	.qos.qos_mode = NOC_QOS_MODE_FIXED,
+	.qos.qos_mode = NOC_QOS_MODE_BYPASS,
 	.qos.areq_prio = 0,
 	.qos.prio_level = 0,
 	.qos.qos_port = 0,
@@ -128,7 +134,7 @@ static struct qcom_icc_node mas_oxili = {
 	.mas_rpm_id = 6,
 	.slv_rpm_id = -1,
 	.qos.ap_owned = true,
-	.qos.qos_mode = NOC_QOS_MODE_FIXED,
+	.qos.qos_mode = NOC_QOS_MODE_BYPASS,
 	.qos.areq_prio = 0,
 	.qos.prio_level = 0,
 	.qos.qos_port = 2,
@@ -185,7 +191,7 @@ static struct qcom_icc_node mas_tcu_0 = {
 	.mas_rpm_id = 102,
 	.slv_rpm_id = -1,
 	.qos.ap_owned = true,
-	.qos.qos_mode = NOC_QOS_MODE_FIXED,
+	.qos.qos_mode = NOC_QOS_MODE_BYPASS,
 	.qos.areq_prio = 0,
 	.qos.prio_level = 2,
 	.qos.qos_port = 5,
@@ -205,7 +211,7 @@ static struct qcom_icc_node mas_tcu_1 = {
 	.mas_rpm_id = 103,
 	.slv_rpm_id = -1,
 	.qos.ap_owned = true,
-	.qos.qos_mode = NOC_QOS_MODE_FIXED,
+	.qos.qos_mode = NOC_QOS_MODE_BYPASS,
 	.qos.areq_prio = 0,
 	.qos.prio_level = 2,
 	.qos.qos_port = 6,
@@ -1194,6 +1200,7 @@ static const struct qcom_icc_desc msm8909_bimc = {
 	.regmap_cfg = &msm8909_bimc_regmap_config,
 	.qos_offset = 0x8000,
 	.ab_coeff = 154,
+	.keep_alive = true,
 };
 
 static struct qcom_icc_node * const msm8909_pcnoc_nodes[] = {
@@ -1261,6 +1268,7 @@ static const struct qcom_icc_desc msm8909_pcnoc = {
 	.bus_clk_desc = &bus_0_clk,
 	.regmap_cfg = &msm8909_pcnoc_regmap_config,
 	.qos_offset = 0x7000,
+	.keep_alive = true,
 };
 
 static struct qcom_icc_node * const msm8909_snoc_nodes[] = {
@@ -1304,7 +1312,50 @@ static const struct qcom_icc_desc msm8909_snoc = {
 	.bus_clk_desc = &bus_1_clk,
 	.regmap_cfg = &msm8909_snoc_regmap_config,
 	.qos_offset = 0x7000,
+	.keep_alive = true,
 };
+
+static int msm8909_noc_probe(struct platform_device *pdev)
+{
+	int ret;
+
+	ret = qnoc_probe(pdev);
+	if (ret)
+		return ret;
+
+	/*
+	 * Send an initial BIMC (DDR) bandwidth vote to RPM.
+	 *
+	 * On CAF 3.18, the msm_bus framework has multiple active consumers
+	 * (cpubw, gpubw, USB, SDHCI) that keep bimc_a_clk voted at 400 MHz.
+	 * On mainline, the ICC framework has no consumers, so no RPM vote is
+	 * ever sent. The bootloader's RPM vote can expire under sustained
+	 * memory pressure, causing the PMIC to hard-reset the device.
+	 *
+	 * Vote for 400 MHz (400000 kHz) to match CAF/bootloader defaults.
+	 */
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,msm8909-bimc")) {
+
+		ret = qcom_icc_rpm_set_bus_rate(&bimc_clk,
+						QCOM_SMD_RPM_ACTIVE_STATE,
+						400000);
+		if (ret)
+			dev_warn(&pdev->dev,
+				 "failed to set initial BIMC active rate: %d\n",
+				 ret);
+
+		ret = qcom_icc_rpm_set_bus_rate(&bimc_clk,
+						QCOM_SMD_RPM_SLEEP_STATE,
+						400000);
+		if (ret)
+			dev_warn(&pdev->dev,
+				 "failed to set initial BIMC sleep rate: %d\n",
+				 ret);
+
+	}
+
+	return 0;
+}
 
 static const struct of_device_id msm8909_noc_of_match[] = {
 	{ .compatible = "qcom,msm8909-bimc", .data = &msm8909_bimc },
@@ -1315,12 +1366,16 @@ static const struct of_device_id msm8909_noc_of_match[] = {
 MODULE_DEVICE_TABLE(of, msm8909_noc_of_match);
 
 static struct platform_driver msm8909_noc_driver = {
-	.probe = qnoc_probe,
+	.probe = msm8909_noc_probe,
 	.remove = qnoc_remove,
 	.driver = {
 		.name = "qnoc-msm8909",
 		.of_match_table = msm8909_noc_of_match,
-		.sync_state = icc_sync_state,
+		/*
+		 * No sync_state: without active interconnect consumers voting
+		 * for bandwidth, sync_state drops bus clocks to minimum (~100 MHz
+		 * DDR). Keep bootloader rates until consumers are wired up.
+		 */
 	},
 };
 module_platform_driver(msm8909_noc_driver);

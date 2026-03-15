@@ -355,6 +355,13 @@ static struct rpmpd mx_l3a_corner_ao = {
 	.key = KEY_CORNER,
 };
 
+static struct rpmpd mx_l3a_vfc = {
+	.pd = { .name = "mx_vfc", },
+	.res_type = RPMPD_LDOA,
+	.res_id = 3,
+	.key = KEY_FLOOR_CORNER,
+};
+
 static struct rpmpd mx_l3a_lvl_ao;
 static struct rpmpd mx_l3a_lvl = {
 	.pd = { .name = "mx", },
@@ -680,6 +687,7 @@ static struct rpmpd *msm8916_rpmpds[] = {
 	[RPMPD_VDDCX_VFC] =	&cx_s1a_vfc,
 	[RPMPD_VDDMX] =		&mx_l3a_corner,
 	[RPMPD_VDDMX_AO] =	&mx_l3a_corner_ao,
+	[RPMPD_VDDMX_VFL] =	&mx_l3a_vfc,
 };
 
 static const struct rpmpd_desc msm8916_desc = {
