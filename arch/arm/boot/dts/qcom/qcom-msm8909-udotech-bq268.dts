@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device tree for UdoTech BQ268 Walkie Talkie (MSM8909 + PM8909)
+ *
+ * Hardware from stock firmware analysis:
+ * - ST7735S 128x160 SPI panel on SPI5 (GPIO 16-19), reset=GPIO2, DC=GPIO3
+ * - 2x3 matrix keypad (rows: GPIO 98/110, cols: GPIO 95/96/97)
+ * - GPIO keys: PTT (91/92), F3 (90), F6 (112 active-high)
+ * - LEDs: button backlight (GPIO 1), green (GPIO 69), red (GPIO 68)
+ * - External speaker PA on GPIO 36
+ * - WCN3620 WiFi/BT
+ * - 3000mAh 4.2V battery, 800mA charge
+ * - No SD card, no headset jack, no camera
+ *
+ */
+
+/dts-v1/;
+
+#include "qcom-msm8909-pm8909.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/pinctrl/qcom,pmic-mpp.h>
+#include <dt-bindings/sound/qcom,lpass.h>
+
+/ {
+	model = "UdoTech BQ268 Walkie Talkie";
+	compatible = "udotech,bq268", "qcom,msm8909";
+	chassis-type = "handset";
+
+	/* Required by stock aboot for appended-DTB matching */
+	qcom,msm-id = <245 0>;
+	qcom,board-id = <8 0x100>;
+
+	aliases {
+		serial0 = &blsp_uart1;
+	};
+
+	chosen {
+		stdout-path = "serial0";
+	};
+
+	/*
+	 * Reserved memory overrides from stock firmware.
+	 * Modem is 1MB larger than the DTSI default (0x5300000 vs 0x5000000),
+	 * WCNSS shifted accordingly.
+	 */
+	reserved-memory {
+		/delete-node/ mpss@88000000;
+		/delete-node/ wcnss@8d500000;
+
+		mpss_mem: mpss@88000000 {
+			reg = <0x88000000 0x05300000>;
+			no-map;
+		};
+
+		wcnss_mem: wcnss@8d300000 {
+			reg = <0x8d300000 0x700000>;
+			no-map;
+		};
+
+		ramoops@9ff00000 {
+			compatible = "ramoops";
+			reg = <0x9ff00000 0x100000>;
+			no-map;
+			console-size = <0x80000>;
+			pmsg-size = <0x40000>;
+			record-size = <0x40000>;
+		};
+	};
+
+	/* ── Phase 2: Input ─────────────────────────────────────── */
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&gpio_key_default>;
+		pinctrl-names = "default";
+
+		key-ptt-main {
+			label = "Main PTT";
+			gpios = <&tlmm 91 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_F1>;
+			wakeup-source;
+			debounce-interval = <15>;
+		};
+
+		key-ptt-headset {
+			label = "Headset PTT";
+			gpios = <&tlmm 92 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_F2>;
+			wakeup-source;
+			debounce-interval = <15>;
+		};
+
+		key-f3 {
+			label = "F3";
+			gpios = <&tlmm 90 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_F3>;
+			wakeup-source;
+			debounce-interval = <15>;
+		};
+
+		key-f6 {
+			label = "F6";
+			gpios = <&tlmm 112 GPIO_ACTIVE_HIGH>;
+			linux,code = <KEY_F6>;
+			wakeup-source;
+			debounce-interval = <15>;
+		};
+	};
+
+	matrix_keypad: keypad {
+		compatible = "gpio-matrix-keypad";
+		pinctrl-0 = <&matrix_keypad_row_default &matrix_keypad_col_default>;
+		pinctrl-names = "default";
+
+		debounce-delay-ms = <5>;
+		col-scan-delay-us = <2>;
+		gpio-activelow;
+		wakeup-source;
+
+		row-gpios = <&tlmm 98 GPIO_ACTIVE_LOW>,
+			    <&tlmm 110 GPIO_ACTIVE_LOW>;
+
+		col-gpios = <&tlmm 95 GPIO_ACTIVE_LOW>,
+			    <&tlmm 96 GPIO_ACTIVE_LOW>,
+			    <&tlmm 97 GPIO_ACTIVE_LOW>;
+
+		linux,keymap = <MATRIX_KEY(0, 0, KEY_ENTER)
+				MATRIX_KEY(0, 1, KEY_UP)
+				MATRIX_KEY(0, 2, KEY_BACK)
+				MATRIX_KEY(1, 0, KEY_LEFT)
+				MATRIX_KEY(1, 1, KEY_DOWN)
+				MATRIX_KEY(1, 2, KEY_RIGHT)>;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-0 = <&led_gpios_default>;
+		pinctrl-names = "default";
+
+		led-button-backlight {
+			function = LED_FUNCTION_KBD_BACKLIGHT;
+			color = <LED_COLOR_ID_WHITE>;
+			gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+		};
+
+		led-green {
+			function = LED_FUNCTION_INDICATOR;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		};
+
+		led-red {
+			function = LED_FUNCTION_INDICATOR;
+			color = <LED_COLOR_ID_RED>;
+			gpios = <&tlmm 68 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+	};
+
+	/* ── Phase 6: Battery ───────────────────────────────────── */
+
+	speaker_amp: audio-amplifier {
+		compatible = "simple-audio-amplifier";
+		enable-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&spk_amp_default>;
+		pinctrl-names = "default";
+		sound-name-prefix = "Speaker Amp";
+	};
+
+	bat: battery {
+		compatible = "simple-battery";
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4200000>;
+		energy-full-design-microwatt-hours = <12600000>;
+		charge-full-design-microamp-hours = <3000000>;
+
+		/* TODO: extract real OCV table from stock BMS data */
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 = <4200000 100>, <4100000 80>,
+			<3900000 60>, <3780000 40>, <3700000 20>,
+			<3600000 10>, <3400000 0>;
+	};
+};
+
+/* ── Phase 1: serial console ────────────────────────────────── */
+
+&blsp_uart1 {
+	status = "okay";
+};
+
+/* ── Phase 1: eMMC (no SD card slot) ────────────────────────── */
+
+&sdhc_1 {
+	status = "okay";
+};
+
+/* ── Phase 1: USB (gadget serial / RNDIS) ───────────────────── */
+
+&pm8909_usbin {
+	status = "okay";
+};
+
+&usb {
+	extcon = <&pm8909_usbin>;
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_hs_phy {
+	extcon = <&pm8909_usbin>;
+};
+
+/* ── Phase 2: PON keys ──────────────────────────────────────── */
+
+&pm8909_resin {
+	linux,code = <KEY_DOT>;
+	status = "okay";
+};
+
+/* ── Phase 3: WiFi + Modem ──────────────────────────────────── */
+
+&mpss {
+	status = "disabled"; /* TODO: re-enable for modem */
+};
+
+&wcnss {
+	status = "disabled";
+};
+
+&wcnss_iris {
+	compatible = "qcom,wcn3620";
+};
+
+/* ── Phase 5: Audio ────────────────────────────────────────── */
+
+&lpass {
+	status = "okay";
+};
+
+&lpass_codec {
+	status = "okay";
+};
+
+&pm8909_codec {
+	status = "okay";
+};
+
+&sound {
+	status = "okay";
+	model = "BQ268";
+
+	pinctrl-0 = <&cdc_pdm_default>;
+	pinctrl-1 = <&cdc_pdm_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	aux-devs = <&speaker_amp>;
+	audio-routing =
+		"Speaker Amp INL", "SPK_OUT",
+		"Speaker Amp INR", "SPK_OUT",
+		"AMIC1", "MIC BIAS Internal1",
+		"AMIC2", "MIC BIAS Internal2",
+		"AMIC3", "MIC BIAS Internal1";
+
+	primary-dai-link {
+		link-name = "WCD";
+		cpu {
+			sound-dai = <&lpass MI2S_PRIMARY>;
+		};
+		codec {
+			sound-dai = <&lpass_codec 0>, <&pm8909_codec 0>;
+		};
+	};
+
+	tertiary-dai-link {
+		link-name = "WCD-Capture";
+		cpu {
+			sound-dai = <&lpass MI2S_TERTIARY>;
+		};
+		codec {
+			sound-dai = <&lpass_codec 1>, <&pm8909_codec 1>;
+		};
+	};
+};
+
+/* ── Phase 4: Display ───────────────────────────────────────── */
+
+&blsp_spi5 {
+	status = "okay";
+
+	panel: display@0 {
+		compatible = "udotech,bq268-st7735s-panel", "panel-mipi-dbi-spi";
+		reg = <0>;
+		reset-gpios = <&tlmm 2 GPIO_ACTIVE_HIGH>;
+		dc-gpios = <&tlmm 3 GPIO_ACTIVE_HIGH>;
+		spi-max-frequency = <16000000>;
+		power-supply = <&pm8909_l17>;
+		io-supply = <&pm8909_l6>;
+		width-mm = <26>;
+		height-mm = <33>;
+
+		pinctrl-0 = <&panel_gpios_default>;
+		pinctrl-names = "default";
+
+		status = "okay";
+
+		panel-timing {
+			hactive = <128>;
+			vactive = <160>;
+			hback-porch = <0>;
+			vback-porch = <0>;
+			hfront-porch = <0>;
+			vfront-porch = <0>;
+			hsync-len = <0>;
+			vsync-len = <0>;
+			clock-frequency = <(128 * 160 * 27)>; /* 27 fps */
+		};
+	};
+};
+
+/* ── Phase 6: Battery + Charging ────────────────────────────── */
+
+&pm8909_charger {
+	qcom,fast-charge-safe-current = <800000>;
+	qcom,fast-charge-safe-voltage = <4200000>;
+	monitored-battery = <&bat>;
+	status = "okay";
+};
+
+&pm8909_bms {
+	monitored-battery = <&bat>;
+	power-supplies = <&pm8909_charger>;
+	status = "okay";
+};
+
+/* ── Phase 2: PMIC backlight (MPP4 current sink) ────────────── */
+
+&pm8909_mpps {
+	backlight_default: mpp4-state {
+		pins = "mpp4";
+		function = "digital";
+		power-source = <PM8916_MPP_VPH>;
+		output-low;
+	};
+};
+
+/* ── Pinctrl ────────────────────────────────────────────────── */
+
+&tlmm {
+	gpio_key_default: gpio-key-default-state {
+		pins = "gpio90", "gpio91", "gpio92";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	gpio_key_f6_default: gpio-key-f6-default-state {
+		pins = "gpio112";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	matrix_keypad_row_default: matrix-keypad-row-default-state {
+		pins = "gpio98", "gpio110";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	matrix_keypad_col_default: matrix-keypad-col-default-state {
+		pins = "gpio95", "gpio96", "gpio97";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	led_gpios_default: led-gpios-default-state {
+		pins = "gpio1", "gpio68", "gpio69";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	spk_amp_default: spk-amp-default-state {
+		pins = "gpio36";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	panel_gpios_default: panel-gpios-default-state {
+		pins = "gpio2", "gpio3";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
+/* ── Regulators ─────────────────────────────────────────────── */
+
+/*
+ * RPM firmware on this device does not support VDDCX turbo/super_turbo
+ * corners (levels 5-6). Disable all OPPs that require them — running
+ * at those frequencies with nom voltage causes instability under load.
+ * Max safe frequency is 998 MHz (nom corner).
+ */
+&cpu_opp_table {
+	opp-1094400000 {
+		status = "disabled";
+	};
+	opp-1248000000 {
+		status = "disabled";
+	};
+	opp-1267200000 {
+		status = "disabled";
+	};
+};
+
+&smd_rpm_regulators {
+	s2 {
+		regulator-min-microvolt = <1850000>;
+		regulator-max-microvolt = <1850000>;
+	};
+
+	l1 {
+		regulator-min-microvolt = <1000000>;
+		regulator-max-microvolt = <1000000>;
+	};
+
+	l2 {
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+	};
+
+	l4 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	l5 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	l6 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	l7 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+	};
+
+	l8 {
+		regulator-min-microvolt = <2850000>;
+		regulator-max-microvolt = <2900000>;
+	};
+
+	l9 {
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3300000>;
+	};
+
+	l10 {
+		regulator-min-microvolt = <1225000>;
+		regulator-max-microvolt = <1300000>;
+	};
+
+	l11 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <2950000>;
+		regulator-allow-set-load;
+		regulator-system-load = <200000>;
+	};
+
+	l12 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <2950000>;
+	};
+
+	l13 {
+		regulator-min-microvolt = <3075000>;
+		regulator-max-microvolt = <3075000>;
+	};
+
+	l14 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <3000000>;
+	};
+
+	l15 {
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <3000000>;
+	};
+
+	l17 {
+		regulator-min-microvolt = <2850000>;
+		regulator-max-microvolt = <2850000>;
+	};
+
+	l18 {
+		regulator-min-microvolt = <2700000>;
+		regulator-max-microvolt = <2700000>;
+	};
+};
